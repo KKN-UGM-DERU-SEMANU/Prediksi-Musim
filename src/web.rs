@@ -89,12 +89,12 @@ fn plan(past: &[bool], forecast: &[bool]) -> Vec<(&'static str, &'static str)> {
             ("⚠️", "Ada jeda kering di tengah musim hujan: jangan menanam baru, jaga tanaman yang ada.")
         } else if wet[i] {
             match age {
-                Some(0) => ("🌾🌽🍠", "Awal musim hujan: tanam padi, jagung, dan sin ong setelah hujan stabil."),
+                Some(0) => ("🌾🌽🍠", "Awal musim hujan: tanam padi, jagung, dan singkong setelah hujan stabil."),
                 Some(1 | 2) => ("🌱", "Rawat padi, jagung, dan singkong: bersihkan rumput dan beri pupuk."),
                 Some(3) if next_wet != Some(false) =>
-                    ("🌽🌾🥜", "Panen jagung dan padi yang matang, lalu tanam kacang tanah atau kedelai."),
+                    ("🌽🌾🥜", "Panen jagung dan padi yang matang, lalu tanam kacang tanah."),
                 Some(3) => ("🧺🌽🌾", "Panen jagung dan padi. Hujan segera berakhir, jangan tanam baru."),
-                Some(_) => ("🥜🫘", "Rawat kacang tanah atau kedelai dan singkong."),
+                Some(_) => ("🥜", "Rawat kacang tanah atau singkong."),
                 None => ("⏳", "Hujan belum berlanjut: tunda menanam."),
             }
         } else if next_wet == Some(true) {
@@ -113,8 +113,8 @@ fn plan(past: &[bool], forecast: &[bool]) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-const CROPS: [(&str, &str); 5] = [("🌾", "Padi"), ("🌽", "Jagung"), ("🍠", "Singkong"),
-    ("🥜", "Kacang tanah"), ("🫘", "Kedelai")];
+const CROPS: [(&str, &str); 4] = [("🌾", "Padi"), ("🌽", "Jagung"), ("🍠", "Singkong"),
+    ("🥜", "Kacang tanah")];
 
 fn crops(rows: &[Row], past: &[bool]) -> String {
     let wet: Vec<bool> = rows.iter().map(|r| r.p_wet >= 0.5).collect();

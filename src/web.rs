@@ -89,7 +89,7 @@ fn plan(past: &[bool], forecast: &[bool]) -> Vec<(&'static str, &'static str)> {
             ("⚠️", "Ada jeda kering di tengah musim hujan: jangan menanam baru, jaga tanaman yang ada.")
         } else if wet[i] {
             match age {
-                Some(0) => ("🌾🌽🍠", "Awal musim hujan: tanam padi, jagung, dan singkong setelah hujan stabil."),
+                Some(0) => ("🌾🌽🍠", "Awal musim hujan: tanam padi, jagung, dan sin ong setelah hujan stabil."),
                 Some(1 | 2) => ("🌱", "Rawat padi, jagung, dan singkong: bersihkan rumput dan beri pupuk."),
                 Some(3) if next_wet != Some(false) =>
                     ("🌽🌾🥜", "Panen jagung dan padi yang matang, lalu tanam kacang tanah atau kedelai."),
@@ -126,35 +126,9 @@ fn crops(rows: &[Row], past: &[bool]) -> String {
     let tiles: String = CROPS.iter()
         .map(|(icon, name)| format!("<div><i>{icon}</i>{name}</div>"))
         .collect();
-    format!("<section><h2>Apa yang ditanam dan dikerjakan</h2><div class=\"tiles\">{tiles}</div><ul class=\"crops\">{items}</ul>\
+    format!("<section><h2>Rekomendasi Tanaman</h2><div class=\"tiles\">{tiles}</div><ul class=\"crops\">{items}</ul>\
 <div class=\"note\">Saran mengikuti prakiraan musim dan kebiasaan tumpangsari di Gunungkidul. Waktu tanam tiap lahan bisa berbeda, \
 jadi pastikan ke BPP Semanu atau kelompok tani.</div></section>")
-}
-
-fn prices_section(rows: &[Row], prices: &[Vec<Harga>], pokok: bool, title: &str) -> String {
-    const B: [&str; 12] = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
-    let items: String = rows.iter().zip(prices).map(|(r, list)| {
-        let text: String = list.iter().filter(|h| h.pokok == pokok).map(|h| {
-            let detail = match h.prediksi {
-                Some((arah, yakin, persen)) => {
-                    let panah = match arah { "Naik" => "▲", "Turun" => "▼", _ => "➖" };
-                    let tanda = match arah { "Naik" => "+", "Turun" => "-", _ => "±" };
-                    let angka = format!("{:.1}", persen.abs()).replace('.', ",");
-                    format!("<b class=\"{arah}\">{panah} {arah} {tanda}{angka}%</b> <br><span class=\"badge {yakin}\">Tingkat kepercayaan: {yakin}</span>")
-                }
-                None => "<small>Data belum tersedia</small>".into(),
-            };
-            format!("<div class=\"item\"><i>{}</i><span>{}<br>{detail}</span></div>", h.ikon, h.nama)
-        }).collect();
-        format!("<li><div><b>{} {}</b>{text}</div></li>", bulan(r.month), r.year)
-    }).collect();
-    let latest: Vec<String> = prices.first().into_iter().flatten().filter(|h| h.pokok == pokok)
-        .filter_map(|h| h.sampai.map(|k| format!("{} {} {}", h.nama, B[k.rem_euclid(12) as usize], k.div_euclid(12))))
-        .collect();
-    format!("<section><h2>{title}</h2><ul class=\"crops\">{items}</ul>\
-<div class=\"note\">Tingkat kepercayaan prediksi: Rendah, Sedang, atau Tinggi. Arah harga dibandingkan bulan \
-sebelumnya. Persentase adalah nilai tengah perubahan pada bulan yang sama di tahun-tahun lalu, dari data DI Yogyakarta. Ini bukan kepastian harga.<br>Data terakhir: {}.</div></section>",
-        if latest.is_empty() { "belum ada".to_string() } else { latest.join(", ") })
 }
 
 // Tema tim KKN "Deru Semanu"; aturan ini menimpa gaya dasar di atas.
@@ -174,7 +148,12 @@ footer{text-align:center;color:var(--mute);padding:0 1rem 2rem}
 .intro b{position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);text-align:center;color:#fffdf6;font-size:clamp(2.2rem,8vw,5rem);text-shadow:0 3px 16px #000a;animation:pudar .6s 1.3s forwards}
 @keyframes sibak{0%,35%{transform:translate(0,0) rotate(var(--r))}100%{transform:translate(var(--x),var(--y)) rotate(calc(var(--r) + 140deg))}}
 @keyframes pudar{to{opacity:0}}@keyframes hilang{0%,99%{visibility:visible}100%{visibility:hidden}}
-@media(prefers-reduced-motion:reduce){.intro{display:none}}";
+@media(prefers-reduced-motion:reduce){.intro{display:none}}
+header h1{font-size:clamp(2.2rem,8vw,4.5rem);max-width:15ch;background:#fffdf6;color:#1d3b27;padding:1.2rem 1.5rem;border-radius:2rem .6rem;border:6px solid #f2b45a;box-shadow:0 12px 40px #0007;animation:sorot 1.2s 1.6s 3}
+header h1::before{display:block;font-size:1.4em;line-height:1.2}
+header.WET h1::before{content:'🌧️'}header.DRY h1::before{content:'☀️'}
+@keyframes sorot{50%{transform:scale(1.05);box-shadow:0 0 0 14px #f2b45a66}}
+@media(prefers-reduced-motion:reduce){header h1{animation:none}}";
 
 /// Daun menutupi layar, lalu terbang menjauh dari tengah.
 fn intro() -> String {
@@ -206,7 +185,7 @@ fn logo() -> String {
     format!("<img class=\"logo\" alt=\"Logo Deru Semanu\" src=\"data:image/png;base64,{out}\">")
 }
 
-fn page(rows: &[Row], past: &[bool], prices: &[Vec<Harga>]) -> String {
+fn page(rows: &[Row], past: &[bool], prices: &[Harga]) -> String {
     let top = rows.iter().map(|r| r.usual_mm).fold(200.0, f64::max);
     let (mut bars, mut cards, mut table) = (String::new(), String::new(), String::new());
     for r in rows {
@@ -226,8 +205,7 @@ fn page(rows: &[Row], past: &[bool], prices: &[Vec<Harga>]) -> String {
     let (opening, badge) = (intro(), logo());
     let line = 150.0 / top * 100.0;
     let plan = crops(rows, past);
-    let cost = prices_section(rows, prices, false, "Perkiraan harga hasil tanaman")
-        + &prices_section(rows, prices, true, "Perkiraan harga bahan pokok");
+    let cost = crate::harga::bagian(prices);
     format!("<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <title>Prakiraan musim Wediutah</title><link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Fraunces:wght@700&family=Great+Vibes&display=swap\">\
@@ -244,8 +222,12 @@ Skor di atas 0 berarti lebih baik daripada pola biasa. Cek informasi BMKG sebelu
 </main><footer>🌿 KKN-PPM UGM Semanu 2026</footer></body></html>")
 }
 
-pub fn serve(rows: &[Row], past: &[bool], prices: &[Vec<Harga>]) -> std::io::Result<()> {
+pub fn serve(rows: &[Row], past: &[bool], prices: &[Harga]) -> std::io::Result<()> {
     let html = page(rows, past, prices);
+    // A copy that any static web host can serve.
+    std::fs::create_dir_all("site")?;
+    std::fs::write("site/index.html", &html)?;
+    println!("\nSaved site/index.html (upload this to publish)");
     // A copy that any static web host can serve.
     std::fs::create_dir_all("site")?;
     std::fs::write("site/index.html", &html)?;

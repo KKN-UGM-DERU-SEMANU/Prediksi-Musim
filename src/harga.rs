@@ -6,31 +6,44 @@ const URL: &str = "https://data.humdata.org/dataset/72cc0659-142b-41af-821a-cb98
 const PATH: &str = "data/harga.csv";
 const YEARS: i32 = 8;
 
-/// (staple?, icon, name, words that start the series name in price data)
-const BARANG: [(bool, &str, &str, &[&str]); 12] = [
-    (false, "🌾", "Padi (gabah)", &["gkp", "gkg", "gabah", "padi"]),
-    (false, "🌽", "Jagung", &["maize", "corn", "jagung"]),
-    (false, "🍠", "Singkong", &["cassava", "ubi kayu", "singkong"]),
-    (false, "🥜", "Kacang tanah", &["peanut", "groundnut", "kacang tanah"]),
-    (false, "🫘", "Kedelai", &["soybean", "soya bean", "kedelai"]),
-    (true, "🍚", "Beras", &["rice", "beras"]),
-    (true, "🥖", "Tepung terigu", &["wheat flour", "flour (wheat", "tepung terigu"]),
-    (true, "🥚", "Telur ayam", &["egg", "telur"]),
-    (true, "🧅", "Bawang merah", &["shallot", "onion", "bawang merah"]),
-    (true, "🌶️", "Cabai rawit", &["chili (bird", "cabai rawit"]),
-    (true, "🍬", "Gula", &["sugar", "gula"]),
-    (true, "🫗", "Minyak goreng", &["oil", "minyak goreng"]),
+/// (staple?, emoji, image file name, name, unit, series names in order of preference for the price)
+const BARANG: [(bool, &str, &str, &str, &str, &[&str]); 13] = [
+    (false, "🌾", "gabah", "Padi (Gabah Kering Panen)", "kg", &["gkp tk. petani", "gkp", "gabah"]),
+    (false, "🌽", "jagung", "Jagung pipilan", "kg", &["jagung", "maize", "corn"]),
+    (false, "🍠", "singkong", "Singkong", "kg", &["singkong", "ubi kayu", "cassava"]),
+    (false, "🥜", "kacang-tanah", "Kacang tanah", "kg", &["kacang tanah", "peanut", "groundnut"]),
+    (true, "🍚", "beras-medium", "Beras Medium", "kg", &["beras medium", "rice (medium"]),
+    (true, "🍚", "beras-premium", "Beras Premium", "kg", &["beras premium", "rice (premium", "rice (high"]),
+    (true, "🥖", "tepung-terigu", "Tepung terigu", "kg", &["tepung terigu", "wheat flour", "flour (wheat"]),
+    (true, "🥚", "telur", "Telur ayam ras", "kg", &["telur", "egg"]),
+    (true, "🧅", "bawang-merah", "Bawang merah", "kg", &["bawang merah", "shallot", "onion"]),
+    (true, "🌶️", "cabai-rawit", "Cabai rawit merah", "kg", &["cabai rawit", "chili (bird"]),
+    (true, "🌶️", "cabai-keriting", "Cabai merah keriting", "kg", &["cabai merah keriting", "chili (red"]),
+    (true, "🍬", "gula", "Gula", "kg", &["gula", "sugar"]),
+    (true, "🫗", "minyak-goreng", "Minyak goreng", "liter", &["minyak goreng", "oil"]),
 ];
+
+pub struct Bulan {
+    pub bulan: i32,
+    /// (direction, confidence, change in %)
+    pub prediksi: Option<(&'static str, &'static str, f64)>,
+    /// Estimated price after that month's change.
+    pub harga: Option<f64>,
+}
 
 pub struct Harga {
     pub pokok: bool,
     pub ikon: &'static str,
+    pub file: &'static str,
     pub nama: &'static str,
-    /// Newest month of price data as a month key.
-    pub sampai: Option<i32>,
-    /// (direction, confidence, typical change in %), or None when there is not enough data.
-    pub prediksi: Option<(&'static str, &'static str, f64)>,
+    pub satuan: &'static str,
+    pub terakhir: Option<(i32, f64)>,
+    pub bulan: Vec<Bulan>,
 }
+
+/// Price changes and price levels, each by series name.
+#[derive(Default)]
+pub struct Data { changes: Changes, levels: Prices }
 
 /// Month -> wet (1) / dry (0), or a wet probability for forecast months.
 pub type Musim = BTreeMap<i32, f64>;
@@ -68,13 +81,13 @@ fn median(v: &mut [f64]) -> f64 {
 }
 
 /// Changes are measured inside each market first, so a new market cannot fake a rise.
-pub fn parse(text: &str) -> Changes {
+fn parse(text: &str) -> Data {
     let mut lines = text.lines();
     let header = split(lines.next().unwrap_or("").trim_start_matches('\u{feff}'));
     let col = |name: &str| header.iter().position(|h| h == name);
     let (Some(date), Some(prov), Some(market), Some(item), Some(unit), Some(kind), Some(price)) =
         (col("date"), col("admin1"), col("market"), col("commodity"), col("unit"), col("pricetype"), col("price"))
-    else { return Changes::new() };
+    else { return Data::default() };
 
     let mut prices: BTreeMap<(String, String), BTreeMap<i32, f64>> = BTreeMap::new();
     for line in lines {
@@ -89,19 +102,24 @@ pub fn parse(text: &str) -> Changes {
         }
     }
     let mut all: BTreeMap<String, BTreeMap<i32, Vec<f64>>> = BTreeMap::new();
+    let mut levels: BTreeMap<String, BTreeMap<i32, Vec<f64>>> = BTreeMap::new();
     for ((name, _), series) in prices {
         for (&k, &p) in &series {
+            levels.entry(name.to_lowercase()).or_default().entry(k).or_default().push(p);
             if let Some(before) = series.get(&(k - 1)) {
                 all.entry(name.clone()).or_default().entry(k).or_default().push((p / before - 1.0) * 100.0);
             }
         }
     }
-    all.into_iter()
-        .map(|(n, months)| (n, months.into_iter().map(|(k, mut v)| (k, median(&mut v))).collect()))
-        .collect()
+    let middle = |all: BTreeMap<String, BTreeMap<i32, Vec<f64>>>| -> Prices {
+        all.into_iter()
+            .map(|(n, months)| (n, months.into_iter().map(|(k, mut v)| (k, median(&mut v))).collect()))
+            .collect()
+    };
+    Data { changes: middle(all), levels: middle(levels) }
 }
 
-pub fn load() -> Changes {
+pub fn load() -> Data {
     if let Err(e) = download() { println!("Data harga tidak bisa diunduh: {e}"); }
     fs::read_to_string(PATH).map(|t| parse(&t)).unwrap_or_default()
 }
@@ -209,7 +227,7 @@ fn baca_manual(text: &str, out: &mut Prices) {
 }
 
 /// Reads every price file in data/, recognised by its content (any file name).
-fn lokal() -> Changes {
+fn lokal() -> Data {
     let mut prices = Prices::new();
     for entry in fs::read_dir("data").into_iter().flatten().flatten() {
         let path = entry.path();
@@ -220,12 +238,13 @@ fn lokal() -> Changes {
         else if text.contains("Harga Gabah Bulanan") { baca_gabah(&text, &mut prices); }
         else if path.ends_with("harga_lokal.csv") { baca_manual(&text, &mut prices); }
     }
-    prices.into_iter().map(|(name, s)| {
+    let changes = prices.iter().map(|(name, s)| {
         let changes = s.iter().filter(|(_, &p)| p > 0.0)
             .filter_map(|(&k, &p)| s.get(&(k - 1)).filter(|&&b| b > 0.0).map(|b| (k, (p / b - 1.0) * 100.0)))
             .collect();
-        (name, changes)
-    }).collect()
+        (name.clone(), changes)
+    }).collect();
+    Data { changes, levels: prices }
 }
 
 /// Joins all series of one item into a single series (median change per month).
@@ -269,36 +288,216 @@ fn uji(months: &Months, musim: &Musim, from: i32, pakai_musim: bool) -> (f64, f6
     if n < 12.0 { (f64::INFINITY, 0.0) } else { (error / n, hit / n) }
 }
 
-/// For each of the 12 months after `last`, a prediction for every recommended crop.
-pub fn forecast(data: &Changes, musim: &Musim, ahead: &Musim, last: i32) -> Vec<Vec<Harga>> {
+/// Newest price of the first preferred series that has one.
+fn harga_terakhir(levels: &Prices, words: &[&str]) -> Option<(i32, f64)> {
+    words.iter().find_map(|w| {
+        levels.iter()
+            .filter(|(name, _)| name.starts_with(w))
+            .filter_map(|(_, s)| s.iter().next_back().map(|(&k, &p)| (k, p)))
+            .max_by_key(|x| x.0)
+    })
+}
+
+/// Predictions for the 12 months after `last`, one entry per item.
+pub fn forecast(data: &Data, musim: &Musim, ahead: &Musim, last: i32) -> Vec<Harga> {
     let local = lokal();
     let wet = |k: i32| ahead.get(&k).or_else(|| musim.get(&k)).copied().unwrap_or(0.5);
-    // Per crop: series, season model (only if it tested better) and past accuracy.
-    let crops: Vec<_> = BARANG.iter().map(|&(pokok, ikon, nama, words)| {
+    BARANG.iter().map(|&(pokok, ikon, file, nama, satuan, words)| {
         // Your files are added to WFP; in months that both cover, your files win.
-        let mut months = gabung(data, words);
-        months.extend(gabung(&local, words));
+        let mut months = gabung(&data.changes, words);
+        months.extend(gabung(&local.changes, words));
+        let terakhir = harga_terakhir(&local.levels, words).or_else(|| harga_terakhir(&data.levels, words));
         let end = months.keys().next_back().copied().unwrap_or(last);
         let season = uji(&months, musim, end - 47, true).0 < uji(&months, musim, end - 47, false).0;
         let accuracy = uji(&months, musim, end - 23, season).1;
         let model = if season { latih(&months, musim, end + 1) } else { None };
-        (pokok, ikon, nama, months, model, accuracy)
-    }).collect();
 
-    (last + 1..=last + 12).map(|k| crops.iter().map(|(pokok, ikon, nama, months, model, accuracy)| {
-        let prediksi = peluang_naik(months, k, model.as_ref(), wet(k), wet(k - 2)).map(|(p, persen, years)| {
+        let predict = |k: i32| peluang_naik(&months, k, model.as_ref(), wet(k), wet(k - 2)).map(|(p, persen, years)| {
             // If the model and the usual size of change disagree, call it stable.
             let arah = if persen.abs() < 0.5 || (p >= 0.5) != (persen > 0.0) { "Stabil" }
                 else if persen > 0.0 { "Naik" } else { "Turun" };
-            // Confidence needs both a clear signal and a good test record.
             let strength = (p - 0.5).abs();
-            let yakin = if years >= 6 && strength >= 0.25 && *accuracy >= 0.65 { "Tinggi" }
-                else if years >= 4 && strength >= 0.15 && *accuracy >= 0.55 { "Sedang" }
+            let yakin = if years >= 6 && strength >= 0.25 && accuracy >= 0.65 { "Tinggi" }
+                else if years >= 4 && strength >= 0.15 && accuracy >= 0.55 { "Sedang" }
                 else { "Rendah" };
             (arah, yakin, persen)
         });
-        Harga { pokok: *pokok, ikon, nama, sampai: months.keys().next_back().copied(), prediksi }
-    }).collect()).collect()
+
+        // Chain from the newest real price, including months with no data since then.
+        let mut price = terakhir.map(|x| x.1);
+        let mut bulan = Vec::new();
+        let first = terakhir.map_or(last + 1, |x| (x.0 + 1).min(last + 1));
+        for k in first..=last + 12 {
+            let prediksi = predict(k);
+            price = match (price, prediksi) {
+                (Some(p), Some((arah, _, persen))) => Some(if arah == "Stabil" { p } else { p * (1.0 + persen / 100.0) }),
+                _ => None,
+            };
+            if k > last {
+                bulan.push(Bulan { bulan: k, prediksi, harga: price });
+            }
+        }
+        Harga { pokok, ikon, file, nama, satuan, terakhir, bulan }
+    }).collect()
+}
+
+const GAYA: &str = "<style>.kartu{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(19rem,100%),1fr));gap:1rem}
+.komoditas{border:2px solid var(--wet);border-radius:1.25rem;padding:1rem;background:var(--card)}
+.atas{display:flex;gap:.8rem;align-items:center}.atas h3{margin:0;font-size:1.15rem}.atas div{flex:1}
+.foto{width:4.5rem;height:4.5rem;border-radius:50%;object-fit:cover;display:grid;place-items:center;font-size:2.8rem;background:var(--bg)}
+.pil{display:inline-block;border-radius:2rem;padding:.35rem .9rem;margin:.6rem .3rem 0 0;color:#fff;font-weight:700;font-size:1rem}
+.pil.Naik{background:#15803d}.pil.Turun{background:#c62828}.pil.Stabil{background:#546e7a}
+.pil.Tinggi{background:#1565c0}.pil.Sedang{background:#b45309}.pil.Rendah{background:#6b4c9a}
+.angka{font-size:1.5rem;font-weight:700}.angka.Naik{color:#16a34a}.angka.Turun{color:#dc2626}
+.kotak{background:var(--bg);border-radius:.8rem;padding:.8rem;margin-top:.8rem}.kotak b{display:block;font-size:1.5rem}
+.komoditas summary{margin-top:.8rem;font-weight:700}.komoditas td{font-size:.85rem;border-bottom:1px solid #8884}
+.komoditas .pil{font-size:.8rem;margin:0;padding:.15rem .6rem}</style>";
+
+const NAMA_BULAN: [&str; 12] = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+
+fn label(k: i32) -> String { format!("{} {}", NAMA_BULAN[k.rem_euclid(12) as usize], k.div_euclid(12)) }
+
+/// 26924.3 -> "Rp26.900" (rounded to Rp100, as an estimate should be).
+fn rupiah(x: f64) -> String {
+    let digits = (((x / 100.0).round() * 100.0) as i64).to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push('.'); }
+        out.push(c);
+    }
+    format!("Rp{out}")
+}
+
+fn persentase(arah: &str, persen: f64) -> String {
+    let tanda = match arah { "Naik" => "+", "Turun" => "-", _ => "±" };
+    format!("{tanda}{:.1}%", persen.abs()).replace('.', ",")
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// Photo from data/gambar/<file>.jpg|jpeg|png|webp; the emoji is used if there is none.
+fn gambar(file: &str, emoji: &str, nama: &str) -> String {
+    for (ext, kind) in [("jpg", "jpeg"), ("jpeg", "jpeg"), ("png", "png"), ("webp", "webp")] {
+        if let Ok(bytes) = fs::read(format!("data/gambar/{file}.{ext}")) {
+            return format!("<img class=\"foto\" alt=\"{nama}\" src=\"data:image/{kind};base64,{}\">", base64(&bytes));
+        }
+    }
+    format!("<span class=\"foto\">{emoji}</span>")
+}
+
+fn kartu(h: &Harga) -> String {
+    let dasar = match h.terakhir {
+        Some((k, p)) => format!("Harga data terakhir ({}): {}/{}", label(k), rupiah(p), h.satuan),
+        None => "Data harga belum tersedia".to_string(),
+    };
+    let mut atas = String::new();
+    let mut isi = String::new();
+    if let Some(b) = h.bulan.iter().find(|b| b.prediksi.is_some()) {
+        if let Some((arah, yakin, persen)) = b.prediksi {
+            atas = format!("<span class=\"angka {arah}\">{}</span>", persentase(arah, persen));
+            isi = format!("<span class=\"pil {arah}\">{arah}</span><span class=\"pil {yakin}\">Tingkat kepercayaan: {yakin}</span>");
+            if let Some(p) = b.harga {
+                isi += &format!("<div class=\"kotak\">Perkiraan harga {}<b>{}/{}</b></div>", label(b.bulan), rupiah(p), h.satuan);
+            }
+            let rows: String = h.bulan.iter().map(|b| match b.prediksi {
+                Some((arah, yakin, persen)) => format!("<tr><td>{}</td><td class=\"{arah}\">{}</td><td>{}</td><td><span class=\"pil {yakin}\">{yakin}</span></td></tr>",
+                    label(b.bulan), persentase(arah, persen), b.harga.map_or("-".into(), rupiah)),
+                None => format!("<tr><td>{}</td><td colspan=\"3\">Data belum tersedia</td></tr>", label(b.bulan)),
+            }).collect();
+            isi += &format!("<details><summary>Lihat 12 bulan</summary><table><tr><th>Bulan</th><th>Ubah</th><th>Harga</th><th>Kepercayaan</th></tr>{rows}</table></details>");
+        }
+    }
+    format!("<div class=\"komoditas\"><div class=\"atas\">{}<div><h3>{}</h3><small>{dasar}</small></div>{atas}</div>{isi}</div>",
+        gambar(h.file, h.ikon, h.nama), h.nama)
+}
+
+/// Current prices, fetched by the visitor's browser from Badan Pangan Nasional.
+/// PROVINSI is the panel's own id for DI Yogyakarta; empty means national average.
+const HARGA_KINI: &str = r##"<section><h2>Harga saat ini</h2>
+<p class="note" id="kini-status">Memuat harga dari Badan Pangan Nasional...</p>
+<div id="kini"></div>
+<p class="note">Sumber: <a href="https://panelharga.badanpangan.go.id">Panel Harga Badan Pangan Nasional</a>.</p></section>
+<script>
+(() => {
+  const PROVINSI = "";
+  const status = document.getElementById("kini-status");
+  const box = document.getElementById("kini");
+  const rupiah = n => "Rp" + Math.round(n).toLocaleString("id-ID");
+  // Collect every {name, today} object, wherever it sits in the reply.
+  const cari = (x, out) => {
+    if (x && typeof x === "object") {
+      if (typeof x.name === "string" && Number(x.today) > 0) out.push(x);
+      else Object.values(x).forEach(v => cari(v, out));
+    }
+    return out;
+  };
+  const muat = async (level, judul) => {
+    const url = "https://api-panelhargav2.badanpangan.go.id/api/front/harga-pangan-informasi?province_id="
+      + PROVINSI + "&city_id=&level_harga_id=" + level;
+    const reply = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    if (!reply.ok) throw new Error(reply.status);
+    const list = cari(await reply.json(), [])
+      .filter(x => !/daging|sapi|kerbau|pedaging|broiler|livebird|\b(ikan|udang|cumi|teri|bandeng|kembung|tongkol|cakalang|lele)\b/i.test(x.name));
+    if (!list.length) throw new Error("kosong");
+    const h3 = document.createElement("h3");
+    h3.textContent = judul + (PROVINSI ? " (DI Yogyakarta)" : " (rata-rata nasional)");
+    const grid = document.createElement("div");
+    grid.className = "kartu";
+    for (const item of list) {
+      const card = document.createElement("div");
+      card.className = "komoditas";
+      const name = document.createElement("div");
+      name.textContent = item.name;
+      const price = document.createElement("b");
+      price.className = "angka";
+      price.textContent = rupiah(Number(item.today));
+      card.append(name, price);
+      const before = Number(item.yesterday);
+      if (before > 0) {
+        const change = (Number(item.today) / before - 1) * 100;
+        const tag = document.createElement("div");
+        tag.className = change > 0.05 ? "angka Naik" : change < -0.05 ? "angka Turun" : "";
+        tag.style.fontSize = "1rem";
+        tag.textContent = (change > 0.05 ? "▲ " : change < -0.05 ? "▼ " : "➖ ")
+          + Math.abs(change).toFixed(1).replace(".", ",") + "% dari kemarin";
+        card.append(tag);
+      }
+      grid.append(card);
+    }
+    box.append(h3, grid);
+  };
+  Promise.allSettled([muat(3, "Eceran di pasar"), muat(1, "Tingkat petani")]).then(r => {
+    status.textContent = r.some(x => x.status === "fulfilled")
+      ? "Diambil " + new Date().toLocaleString("id-ID")
+      : "Harga saat ini belum bisa dimuat. Coba lagi nanti atau buka situs Panel Harga.";
+  });
+})();
+</script>"##;
+
+/// Both price sections of the web page.
+pub fn bagian(list: &[Harga]) -> String {
+    let section = |pokok: bool, title: &str| {
+        let cards: String = list.iter().filter(|h| h.pokok == pokok).map(kartu).collect();
+        let latest: Vec<String> = list.iter().filter(|h| h.pokok == pokok)
+            .filter_map(|h| h.terakhir.map(|(k, _)| format!("{} {}", h.nama, label(k))))
+            .collect();
+        format!("<section><h2>{title}</h2><div class=\"kartu\">{cards}</div>\
+<div class=\"note\">- Tingkat kepercayaan prediksi: Rendah (0-40%), Sedang (40-60%), atau Tinggi (60-100%).
+<br>- Kenaikan dan penurunan harga dibandingkan dari bulan sebelumnya.
+<br>Data terakhir: {}.</div></section>",
+            if latest.is_empty() { "belum ada".to_string() } else { latest.join(", ") })
+    };
+    GAYA.to_string() + HARGA_KINI + &section(false, "Perkiraan harga hasil tanaman") + &section(true, "Perkiraan harga bahan pokok")
 }
 
 #[cfg(test)]

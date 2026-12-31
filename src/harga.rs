@@ -492,7 +492,9 @@ pub fn bagian(list: &[Harga]) -> String {
             .filter_map(|h| h.terakhir.map(|(k, _)| format!("{} {}", h.nama, label(k))))
             .collect();
         format!("<section><h2>{title}</h2><div class=\"kartu\">{cards}</div>\
-<div class=\"note\">- Tingkat kepercayaan prediksi: Rendah (0-40%), Sedang (40-60%), atau Tinggi (60-100%).
+<div class=\"note\"> <br>
+Keterangan:
+<br>- Tingkat kepercayaan prediksi: Rendah (0-40%), Sedang (40-60%), atau Tinggi (60-100%).
 <br>- Kenaikan dan penurunan harga dibandingkan dari bulan sebelumnya.
 <br>Data terakhir: {}.</div></section>",
             if latest.is_empty() { "belum ada".to_string() } else { latest.join(", ") })

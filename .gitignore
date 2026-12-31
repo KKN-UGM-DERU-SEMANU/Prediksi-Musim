@@ -1,3 +1,4 @@
 target/
-data/
 site/
+data/harga.csv
+data/harga.part

@@ -236,6 +236,7 @@ pub fn serve(rows: &[Row], past: &[bool], prices: &[Harga]) -> std::io::Result<(
     std::fs::create_dir_all("site")?;
     std::fs::write("site/index.html", &html)?;
     println!("Halaman disimpan di site/index.html");
+    if std::env::var_os("CI").is_some() { return Ok(()); }
     let listener = TcpListener::bind("127.0.0.1:8080")?;
     println!("\nOpen http://127.0.0.1:8080 in your browser (Ctrl+C to stop)");
     for stream in listener.incoming() {

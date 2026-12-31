@@ -38,11 +38,12 @@ fn weather_csv() -> Res<String> {
     const PATH: &str = "data/weather.csv";
     if Path::new(PATH).exists() { return Ok(fs::read_to_string(PATH)?); }
     let first: i32 = START[..4].parse()?;
-    let last: i32 = END[..4].parse()?;
+    let end = std::env::var("END_DATE").unwrap_or_else(|_| END.to_string());
+    let last: i32 = end[..4].parse()?;
     let mut all = String::new();
     for y in (first..=last).step_by(5) {
         let from = if y == first { START.to_string() } else { format!("{y}-01-01") };
-        let to = if y + 4 >= last { END.to_string() } else { format!("{}-12-31", y + 4) };
+        let to = if y + 4 >= last { end.clone() } else { format!("{}-12-31", y + 4) };
         println!("Downloading Open-Meteo {from} to {to} ...");
         let url = format!("https://archive-api.open-meteo.com/v1/archive?latitude={LAT}&longitude={LON}\
 &start_date={from}&end_date={to}&daily=precipitation_sum,relative_humidity_2m_mean,temperature_2m_mean\

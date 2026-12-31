@@ -1,4 +1,4 @@
-# Website Untuk Prediksi Musim dan Harga Hasil Tani dan Bahan Pangan
+# Prakiraan Musim Wediutah
 
 Website prakiraan musim hujan dan kemarau 12 bulan untuk Padukuhan Wediutah, Ngeposari, Semanu, Gunungkidul. Dibuat dengan Rust oleh tim KKN-PPM UGM Semanu 2026.
 
